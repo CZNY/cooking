@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f4662b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="小灶点菜" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <title>小灶点菜 · 顾客端与商家端</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -16,14 +21,27 @@
           <div class="brand-sub">现点现做，厨房即刻知晓</div>
         </div>
       </div>
-      <nav class="role-switch" aria-label="身份切换">
-        <button class="role-btn active" data-role="customer">顾客点菜</button>
-        <button class="role-btn" data-role="merchant">商家后台</button>
-      </nav>
+      <div class="topbar-tools">
+        <span id="db-status" class="db-status connecting">正在连接数据库…</span>
+        <button id="install-app" class="install-btn" type="button">⬇ 下载 App</button>
+        <nav class="role-switch" aria-label="身份切换">
+          <button class="role-btn active" data-role="customer">顾客点菜</button>
+          <button class="role-btn" data-role="merchant">商家后台</button>
+        </nav>
+      </div>
     </div>
   </header>
 
   <main class="container">
+    <div class="app-banner">
+      <div class="app-banner-icon">📱</div>
+      <div class="app-banner-text">
+        <strong>把小灶点菜装到手机或桌面</strong>
+        <span>安装后像普通 App 一样打开，顾客和商家都能用，订单数据与网页实时同步。</span>
+      </div>
+      <button id="banner-install" class="primary-btn" type="button">下载 / 安装 App</button>
+    </div>
+
     <!-- 顾客端 -->
     <section id="customer-view" class="view">
       <div class="hero">
@@ -147,11 +165,25 @@
     </section>
 
     <footer class="footer-note">
-      本地模式：菜单与订单保存在当前浏览器；同一浏览器的多个标签页会实时同步。换设备或跨网络共享需要开通云服务。
+      菜单与订单保存在本机 SQLite 数据库文件（data/xiaozao.db），不再依赖浏览器存储；同一网络下的设备访问本服务即可共享数据。
     </footer>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="install-guide" class="modal-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="install-title">
+    <div class="modal">
+      <div class="modal-icon">📲</div>
+      <h3 id="install-title">安装小灶点菜 App</h3>
+      <p id="install-guide-text">点击「安装」后，它会出现在桌面或应用列表中，和网页共用同一个数据库。</p>
+      <div class="install-steps">
+        <div><strong>安卓 / 电脑 Chrome、Edge</strong><span>点安装即可，或浏览器菜单 → 应用 → 安装此站点。</span></div>
+        <div><strong>iPhone Safari</strong><span>点底部分享按钮 → 添加到主屏幕。</span></div>
+      </div>
+      <button id="install-confirm" class="primary-btn full" type="button">安装</button>
+      <button id="close-install-guide" class="ghost-btn full" type="button">知道了</button>
+    </div>
+  </div>
 
   <div id="success-modal" class="modal-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="success-title">
     <div class="modal">

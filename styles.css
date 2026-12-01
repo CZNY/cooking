@@ -49,6 +49,54 @@ button { cursor: pointer; }
   gap: 16px;
 }
 
+.topbar-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+
+.db-status {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.db-status.connecting { background: #f1e9df; color: var(--muted); }
+.db-status.online { background: var(--green-soft); color: var(--green); }
+.db-status.offline { background: var(--red-soft); color: #c9421f; }
+
+.install-btn {
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  border-radius: 10px;
+  padding: 8px 13px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.install-btn:hover { background: var(--accent); color: #fff; }
+
+.app-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: linear-gradient(110deg, #2d2119, #4a3427);
+  color: #fff;
+  border-radius: var(--radius);
+  padding: 18px 22px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow);
+}
+.app-banner-icon { font-size: 32px; }
+.app-banner-text { flex: 1; display: grid; gap: 2px; }
+.app-banner-text strong { font-size: 15px; }
+.app-banner-text span { font-size: 12px; color: #d9c8ba; }
+.app-banner .primary-btn { background: #fff; color: var(--accent-dark); box-shadow: none; }
+.app-banner .primary-btn:hover { background: var(--accent-soft); }
+
+.install-steps { display: grid; gap: 8px; text-align: left; margin: 14px 0 18px; }
+.install-steps div { background: var(--surface-soft); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
+.install-steps strong { font-size: 12px; }
+.install-steps span { font-size: 11px; color: var(--muted); }
+
 .brand { display: flex; align-items: center; gap: 12px; }
 
 .brand-mark {

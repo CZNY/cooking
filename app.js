@@ -2,24 +2,9 @@
   'use strict';
 
   var KEYS = {
-    dishes: 'xz_dishes_v1',
-    orders: 'xz_orders_v1',
     sound: 'xz_sound_v1',
     profile: 'xz_profile_v1'
   };
-
-  var SEED_DISHES = [
-    { name: '红烧肉', price: 38, category: '热菜', desc: '肥而不腻，酱香浓郁', emoji: '🍖' },
-    { name: '宫保鸡丁', price: 32, category: '热菜', desc: '酸甜微辣，花生酥脆', emoji: '🍗' },
-    { name: '麻婆豆腐', price: 22, category: '热菜', desc: '麻辣鲜香，下饭首选', emoji: '🌶️' },
-    { name: '清炒时蔬', price: 18, category: '热菜', desc: '当季蔬菜，清爽解腻', emoji: '🥬' },
-    { name: '凉拌黄瓜', price: 12, category: '凉菜', desc: '清脆爽口，开胃小菜', emoji: '🥒' },
-    { name: '口水鸡', price: 28, category: '凉菜', desc: '皮滑肉嫩，红油飘香', emoji: '🍗' },
-    { name: '米饭', price: 3, category: '主食', desc: '东北大米，粒粒分明', emoji: '🍚' },
-    { name: '手工水饺', price: 20, category: '主食', desc: '现包现煮，鲜香多汁', emoji: '🥟' },
-    { name: '番茄蛋汤', price: 12, category: '汤品', desc: '酸甜开胃，家常味道', emoji: '🍅' },
-    { name: '酸梅汤', price: 8, category: '饮品', desc: '冰镇解辣，生津止渴', emoji: '🥤' }
-  ];
 
   var ORDER_FILTERS = [
     { key: 'pending', label: '待接单' },
@@ -46,9 +31,10 @@
   var highlightIds = new Set();
   var editingDishId = null;
   var audioCtx = null;
-  var bc = null;
   var toastTimer = null;
-  var clientId = Math.random().toString(36).slice(2, 10);
+  var eventSource = null;
+  var busy = false;
+  var deferredPrompt = null;
 
   var el = {};
 
@@ -67,13 +53,8 @@
     return '¥' + Number(value || 0).toFixed(2);
   }
 
-  function uid() {
-    return 'o_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
-  }
-
   function formatTime(ts) {
-    var d = new Date(ts);
-    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   }
 
   function isToday(ts) {
@@ -82,7 +63,7 @@
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   }
 
-  function read(key, fallback) {
+  function readPref(key, fallback) {
     try {
       var raw = localStorage.getItem(key);
       return raw === null ? fallback : JSON.parse(raw);
@@ -91,102 +72,96 @@
     }
   }
 
-  function write(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {
-      toast('本地存储不可用，数据可能无法保存');
-    }
+  function writePref(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
   }
 
-  function persist() {
-    write(KEYS.dishes, state.dishes);
-    write(KEYS.orders, state.orders);
+  function setDbStatus(text, cls) {
+    if (!el.dbStatus) return;
+    el.dbStatus.textContent = text;
+    el.dbStatus.className = 'db-status ' + cls;
   }
 
-  function broadcast() {
-    if (bc) {
-      bc.postMessage({ source: clientId, dishes: state.dishes, orders: state.orders });
-    }
-  }
-
-  function saveAndBroadcast() {
-    persist();
-    broadcast();
-  }
-
-  function load() {
-    var rawDishes = localStorage.getItem(KEYS.dishes);
-    if (rawDishes === null) {
-      state.dishes = SEED_DISHES.map(function (d, i) {
-        return {
-          id: 'd_seed_' + i,
-          name: d.name,
-          price: d.price,
-          category: d.category,
-          desc: d.desc,
-          emoji: d.emoji,
-          available: true,
-          createdAt: Date.now() + i
-        };
+  function api(path, options) {
+    var init = Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {});
+    return fetch(path, init)
+      .then(function (res) {
+        return res.json().catch(function () { throw new Error('服务返回格式异常'); }).then(function (data) {
+          if (!res.ok || data.error) throw new Error(data.error || ('请求失败 ' + res.status));
+          return data;
+        });
+      })
+      .catch(function (err) {
+        if (err instanceof TypeError) throw new Error('无法连接数据库服务，请先运行 node server.js');
+        throw err;
       });
-      write(KEYS.dishes, state.dishes);
-    } else {
-      state.dishes = read(KEYS.dishes, []);
-    }
+  }
 
-    state.orders = read(KEYS.orders, []);
-    state.soundEnabled = read(KEYS.sound, false);
-    state.profile = read(KEYS.profile, { table: 'A01', guest: '' });
-    knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
+  function withBusy(task) {
+    if (busy) { toast('正在处理，请稍候'); return Promise.resolve(); }
+    busy = true;
+    return Promise.resolve()
+      .then(task)
+      .catch(function (err) { toast(err.message || '操作失败，请重试'); })
+      .then(function () { busy = false; });
+  }
 
+  function toast(message) {
+    if (!el.toast) return;
+    el.toast.textContent = message;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 2600);
+  }
+
+  function loadPrefs() {
+    state.soundEnabled = readPref(KEYS.sound, false);
+    state.profile = readPref(KEYS.profile, { table: 'A01', guest: '' });
     var params = new URLSearchParams(window.location.search);
     var role = params.get('role');
     state.role = role === 'merchant' || role === 'customer' ? role : 'customer';
   }
 
-  function setupChannel() {
-    try {
-      bc = new BroadcastChannel('xiaozao-order-channel');
-      bc.onmessage = function (event) {
-        var data = event.data;
-        if (!data || data.source === clientId) return;
-        applyIncoming(data);
-      };
-    } catch (e) {
-      bc = null;
-    }
+  function setupRealtime() {
+    if (eventSource || !window.EventSource) return;
+    eventSource = new EventSource('/api/events');
+    eventSource.onmessage = function () { refreshFromServer(); };
+    eventSource.onopen = function () { setDbStatus('数据库已连接', 'online'); };
+    eventSource.onerror = function () { setDbStatus('连接中断，正在重试…', 'connecting'); };
+  }
 
-    window.addEventListener('storage', function (event) {
-      if (!event.key || event.key.indexOf('xz_') !== 0) return;
-      syncFromStorage();
+  function loadFromServer() {
+    setDbStatus('正在连接数据库…', 'connecting');
+    return api('/api/bootstrap').then(function (data) {
+      state.dishes = data.dishes || [];
+      state.orders = data.orders || [];
+      knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
+      setDbStatus('数据库已连接', 'online');
+      renderAll();
+      setupRealtime();
+    }).catch(function (err) {
+      setDbStatus('数据库未连接', 'offline');
+      toast(err.message);
+      el.dishGrid.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
+      el.manageDishes.innerHTML = '<div class="empty-state">数据库未连接，无法加载菜谱</div>';
+      el.myOrders.innerHTML = '<div class="empty-state">数据库未连接，无法加载订单</div>';
+      el.merchantOrders.innerHTML = '<div class="empty-state">数据库未连接，无法加载订单</div>';
     });
   }
 
-  function applyIncoming(data) {
-    if (Array.isArray(data.dishes)) state.dishes = data.dishes;
-    if (Array.isArray(data.orders)) {
+  function refreshFromServer() {
+    return api('/api/bootstrap').then(function (data) {
       var fresh = data.orders.filter(function (o) { return !knownOrderIds.has(o.id); });
       knownOrderIds = new Set(data.orders.map(function (o) { return o.id; }));
-      state.orders = data.orders;
+      state.dishes = data.dishes || [];
+      state.orders = data.orders || [];
       markFresh(fresh);
       renderAll();
       handleNewOrders(fresh);
-    } else {
-      renderAll();
-    }
-  }
-
-  function syncFromStorage() {
-    var dishes = read(KEYS.dishes, state.dishes);
-    var orders = read(KEYS.orders, state.orders);
-    var fresh = orders.filter(function (o) { return !knownOrderIds.has(o.id); });
-    knownOrderIds = new Set(orders.map(function (o) { return o.id; }));
-    state.dishes = dishes;
-    state.orders = orders;
-    markFresh(fresh);
-    renderAll();
-    handleNewOrders(fresh);
+      setDbStatus('数据库已连接', 'online');
+    }).catch(function (err) {
+      setDbStatus('连接中断，正在重试…', 'connecting');
+    });
   }
 
   function markFresh(orders) {
@@ -210,16 +185,6 @@
     }
   }
 
-  function toast(message) {
-    if (!el.toast) return;
-    el.toast.textContent = message;
-    el.toast.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      el.toast.classList.remove('show');
-    }, 2600);
-  }
-
   function ensureAudio() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
@@ -229,13 +194,10 @@
 
   function playChime() {
     var ctx = ensureAudio();
-    if (!ctx) {
-      toast('当前浏览器不支持提示音');
-      return;
-    }
+    if (!ctx) { toast('当前浏览器不支持提示音'); return; }
     var schedule = function () {
       var now = ctx.currentTime + 0.02;
-      [0, 0.22, 0.44].forEach(function (offset, i) {
+      [0, 0.22, 0.44].forEach(function (offset) {
         [0, 0.1].forEach(function (inner, j) {
           var osc = ctx.createOscillator();
           var gain = ctx.createGain();
@@ -252,11 +214,8 @@
         });
       });
     };
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(schedule).catch(function () {});
-    } else {
-      schedule();
-    }
+    if (ctx.state === 'suspended') ctx.resume().then(schedule).catch(function () {});
+    else schedule();
   }
 
   function renderRole() {
@@ -270,9 +229,7 @@
       var url = new URL(window.location.href);
       url.searchParams.set('role', state.role);
       window.history.replaceState(null, '', url.toString());
-    } catch (e) {
-      // file:// 等环境下浏览器可能禁止修改历史记录，忽略即可
-    }
+    } catch (e) {}
   }
 
   function renderFilters() {
@@ -388,9 +345,7 @@
 
   function renderMyOrders() {
     var table = (state.profile.table || '').trim();
-    var list = sortedOrders().filter(function (o) {
-      return !table || o.table === table;
-    });
+    var list = sortedOrders().filter(function (o) { return !table || o.table === table; });
     if (!list.length) {
       el.myOrders.innerHTML = '<div class="empty-state">还没有订单，选好菜后提交就会显示在这里</div>';
       return;
@@ -484,47 +439,102 @@
     var items = Object.keys(state.cart).filter(function (id) { return state.cart[id] > 0; }).map(function (id) {
       var dish = state.dishes.find(function (d) { return d.id === id; });
       if (!dish) return null;
-      return {
-        dishId: dish.id,
-        name: dish.name,
-        price: dish.price,
-        emoji: dish.emoji,
-        qty: state.cart[id]
-      };
+      return { dishId: dish.id, name: dish.name, price: dish.price, emoji: dish.emoji, qty: state.cart[id] };
     }).filter(Boolean);
 
-    if (!items.length) {
-      toast('请先选择菜品');
-      return;
-    }
+    if (!items.length) { toast('请先选择菜品'); return; }
 
-    var now = Date.now();
-    var d = new Date(now);
-    var code = 'XD' +
-      String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
+    var d = new Date();
+    var code = 'XD' + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
       String(Math.floor(Math.random() * 900) + 100);
-
-    var order = {
-      id: uid(),
+    var payload = {
       code: code,
       table: (state.profile.table || '').trim() || '未填写',
       customer: (state.profile.guest || '').trim(),
       items: items,
-      total: items.reduce(function (s, i) { return s + i.price * i.qty; }, 0),
-      status: 'pending',
-      createdAt: now,
-      updatedAt: now
+      total: items.reduce(function (s, i) { return s + i.price * i.qty; }, 0)
     };
 
-    state.orders.unshift(order);
-    knownOrderIds.add(order.id);
-    state.cart = {};
-    saveAndBroadcast();
-    renderAll();
+    withBusy(function () {
+      return api('/api/orders', { method: 'POST', body: JSON.stringify(payload) }).then(function (data) {
+        var order = data.order;
+        knownOrderIds.add(order.id);
+        state.orders.unshift(order);
+        state.cart = {};
+        renderAll();
+        el.successDetail.textContent = '订单号 ' + order.code + ' · ' + order.table + ' 桌 · 共 ' +
+          items.length + ' 种菜品 · 合计 ' + money(order.total);
+        el.successModal.classList.remove('hidden');
+        toast('订单已写入数据库，商家端即将收到');
+        return refreshFromServer();
+      });
+    });
+  }
 
-    el.successDetail.textContent = '订单号 ' + order.code + ' · ' + order.table + ' 桌 · 共 ' +
-      items.length + ' 种菜品 · 合计 ' + money(order.total);
-    el.successModal.classList.remove('hidden');
+  function updateOrderStatus(id, status) {
+    withBusy(function () {
+      return api('/api/orders/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify({ status: status })
+      }).then(function (data) {
+        var index = state.orders.findIndex(function (o) { return o.id === data.order.id; });
+        if (index >= 0) state.orders[index] = data.order;
+        renderAll();
+        toast(data.order.code + ' 已更新为「' + STATUS_TEXT[status] + '」');
+      });
+    });
+  }
+
+  function setupInstall() {
+    var buttons = [el.installApp, el.bannerInstall];
+    function update() {
+      var standalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+      buttons.forEach(function (btn) { btn.classList.toggle('hidden', standalone && !deferredPrompt); });
+    }
+    function openGuide() {
+      el.installConfirm.textContent = deferredPrompt ? '安装应用' : '知道了';
+      el.installGuide.classList.remove('hidden');
+    }
+
+    buttons.forEach(function (btn) { btn.addEventListener('click', openGuide); });
+    el.installConfirm.addEventListener('click', function () {
+      el.installGuide.classList.add('hidden');
+      if (!deferredPrompt) {
+        toast('请在浏览器菜单中选择「安装应用 / 添加到主屏幕」');
+        return;
+      }
+      var prompt = deferredPrompt;
+      deferredPrompt = null;
+      prompt.prompt();
+      prompt.userChoice.then(function (result) {
+        toast(result.outcome === 'accepted' ? '正在安装小灶点菜' : '已取消安装');
+        update();
+      });
+    });
+    el.closeInstallGuide.addEventListener('click', function () { el.installGuide.classList.add('hidden'); });
+    el.installGuide.addEventListener('click', function (e) {
+      if (e.target === el.installGuide) el.installGuide.classList.add('hidden');
+    });
+
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredPrompt = e;
+      update();
+    });
+    window.addEventListener('appinstalled', function () {
+      deferredPrompt = null;
+      update();
+      toast('小灶点菜已安装');
+    });
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(display-mode: standalone)');
+      if (mq.addEventListener) mq.addEventListener('change', update);
+    }
+    update();
+
+    if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    }
   }
 
   function bindEvents() {
@@ -558,9 +568,8 @@
       var btn = e.target.closest('[data-cart]');
       if (!btn) return;
       var id = btn.dataset.id;
-      if (btn.dataset.cart === 'inc') {
-        state.cart[id] = (state.cart[id] || 0) + 1;
-      } else {
+      if (btn.dataset.cart === 'inc') state.cart[id] = (state.cart[id] || 0) + 1;
+      else {
         state.cart[id] = (state.cart[id] || 0) - 1;
         if (state.cart[id] <= 0) delete state.cart[id];
       }
@@ -594,17 +603,8 @@
       if (!btn) return;
       var order = state.orders.find(function (o) { return o.id === btn.dataset.id; });
       if (!order) return;
-      if (btn.dataset.order === 'accept' && order.status === 'pending') {
-        order.status = 'cooking';
-      } else if (btn.dataset.order === 'done' && order.status === 'cooking') {
-        order.status = 'done';
-      } else {
-        return;
-      }
-      order.updatedAt = Date.now();
-      saveAndBroadcast();
-      renderAll();
-      toast(order.code + ' 已更新为「' + STATUS_TEXT[order.status] + '」');
+      if (btn.dataset.order === 'accept' && order.status === 'pending') updateOrderStatus(order.id, 'cooking');
+      else if (btn.dataset.order === 'done' && order.status === 'cooking') updateOrderStatus(order.id, 'done');
     });
 
     el.openDishForm.addEventListener('click', function () {
@@ -629,21 +629,22 @@
         desc: el.dishDesc.value.trim()
       };
 
-      if (editingDishId) {
-        var dish = state.dishes.find(function (d) { return d.id === editingDishId; });
-        if (dish) Object.assign(dish, payload);
-        toast('菜品已更新');
-      } else {
-        state.dishes.unshift(Object.assign({
-          id: 'd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
-          available: true,
-          createdAt: Date.now()
-        }, payload));
-        toast('新菜品已上架');
-      }
-      resetDishForm();
-      saveAndBroadcast();
-      renderAll();
+      withBusy(function () {
+        var editing = editingDishId;
+        var existing = editing ? state.dishes.find(function (d) { return d.id === editing; }) : null;
+        var request = editing
+          ? api('/api/dishes/' + encodeURIComponent(editing), {
+              method: 'PUT',
+              body: JSON.stringify(Object.assign({ available: existing ? existing.available : true }, payload))
+            })
+          : api('/api/dishes', { method: 'POST', body: JSON.stringify(payload) });
+
+        return request.then(function () {
+          resetDishForm();
+          toast(editing ? '菜品已更新' : '新菜品已上架');
+          return refreshFromServer();
+        });
+      });
     });
 
     el.manageDishes.addEventListener('click', function (e) {
@@ -656,28 +657,32 @@
       if (btn.dataset.dish === 'edit') {
         startEditDish(id);
       } else if (btn.dataset.dish === 'toggle') {
-        dish.available = !dish.available;
-        saveAndBroadcast();
-        renderAll();
-        toast(dish.name + (dish.available ? ' 已上架' : ' 已下架'));
+        withBusy(function () {
+          return api('/api/dishes/' + encodeURIComponent(id), {
+            method: 'PATCH',
+            body: JSON.stringify({ available: !dish.available })
+          }).then(function () {
+            toast(dish.name + (!dish.available ? ' 已上架' : ' 已下架'));
+            return refreshFromServer();
+          });
+        });
       } else if (btn.dataset.dish === 'delete') {
         if (!window.confirm('确定删除「' + dish.name + '」吗？此操作不可恢复。')) return;
-        state.dishes = state.dishes.filter(function (d) { return d.id !== id; });
-        delete state.cart[id];
-        if (editingDishId === id) resetDishForm();
-        saveAndBroadcast();
-        renderAll();
-        toast('菜品已删除');
+        withBusy(function () {
+          return api('/api/dishes/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+            delete state.cart[id];
+            if (editingDishId === id) resetDishForm();
+            toast('菜品已删除');
+            return refreshFromServer();
+          });
+        });
       }
     });
 
     el.soundToggle.addEventListener('click', function () {
-      if (!state.soundEnabled && !ensureAudio()) {
-        toast('当前浏览器不支持提示音');
-        return;
-      }
+      if (!state.soundEnabled && !ensureAudio()) { toast('当前浏览器不支持提示音'); return; }
       state.soundEnabled = !state.soundEnabled;
-      write(KEYS.sound, state.soundEnabled);
+      writePref(KEYS.sound, state.soundEnabled);
       renderSoundButton();
       if (state.soundEnabled) {
         playChime();
@@ -692,23 +697,18 @@
       toast('正在试听提示音');
     });
 
-    el.openMerchant.addEventListener('click', function () {
-      window.open('?role=merchant', '_blank');
-    });
-
-    el.openCustomer.addEventListener('click', function () {
-      window.open('?role=customer', '_blank');
-    });
+    el.openMerchant.addEventListener('click', function () { window.open('?role=merchant', '_blank'); });
+    el.openCustomer.addEventListener('click', function () { window.open('?role=customer', '_blank'); });
 
     el.tableInput.addEventListener('input', function () {
       state.profile.table = el.tableInput.value;
-      write(KEYS.profile, state.profile);
+      writePref(KEYS.profile, state.profile);
       renderMyOrders();
     });
 
     el.guestInput.addEventListener('input', function () {
       state.profile.guest = el.guestInput.value;
-      write(KEYS.profile, state.profile);
+      writePref(KEYS.profile, state.profile);
     });
   }
 
@@ -716,6 +716,12 @@
     el = {
       customerView: $('customer-view'),
       merchantView: $('merchant-view'),
+      dbStatus: $('db-status'),
+      installApp: $('install-app'),
+      bannerInstall: $('banner-install'),
+      installGuide: $('install-guide'),
+      installConfirm: $('install-confirm'),
+      closeInstallGuide: $('close-install-guide'),
       categoryFilter: $('category-filter'),
       orderFilter: $('order-filter'),
       dishGrid: $('dish-grid'),
@@ -753,17 +759,15 @@
       openCustomer: $('open-customer')
     };
 
-    load();
-    setupChannel();
+    loadPrefs();
     el.tableInput.value = state.profile.table || '';
     el.guestInput.value = state.profile.guest || '';
     bindEvents();
+    setupInstall();
     renderAll();
+    loadFromServer();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();
