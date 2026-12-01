@@ -97,6 +97,21 @@ button { cursor: pointer; }
 .install-steps strong { font-size: 12px; }
 .install-steps span { font-size: 11px; color: var(--muted); }
 
+.download-btn {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  border: 1px solid var(--accent);
+  font-size: 13px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.download-btn:hover { background: var(--accent); color: #fff; }
+
 .brand { display: flex; align-items: center; gap: 12px; }
 
 .brand-mark {

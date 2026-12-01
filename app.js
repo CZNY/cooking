@@ -35,6 +35,7 @@
   var eventSource = null;
   var busy = false;
   var deferredPrompt = null;
+  var promptSeen = false;
 
   var el = {};
 
@@ -491,9 +492,22 @@
       var standalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
       buttons.forEach(function (btn) { btn.classList.toggle('hidden', standalone && !deferredPrompt); });
     }
+    function updateGuideText() {
+      if (deferredPrompt) {
+        el.installGuideText.textContent = '点击「安装应用」后，它会出现在桌面或应用列表中，和网页共用同一个数据库。';
+        el.installConfirm.textContent = '安装应用';
+      } else {
+        el.installGuideText.textContent = '当前浏览器或预览窗口没有开放自动安装。请复制网址到 Chrome / Edge 打开后安装，或直接下载离线版。';
+        el.installConfirm.textContent = '知道了';
+      }
+    }
+
     function openGuide() {
-      el.installConfirm.textContent = deferredPrompt ? '安装应用' : '知道了';
+      updateGuideText();
       el.installGuide.classList.remove('hidden');
+      setTimeout(function () {
+        if (!deferredPrompt && !el.installGuide.classList.contains('hidden')) updateGuideText();
+      }, 1800);
     }
 
     buttons.forEach(function (btn) { btn.addEventListener('click', openGuide); });
@@ -516,10 +530,35 @@
       if (e.target === el.installGuide) el.installGuide.classList.add('hidden');
     });
 
+    function fallbackCopy(text) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); toast('网址已复制：' + text); }
+      catch (err) { toast('复制失败，请手动输入：' + text); }
+      document.body.removeChild(ta);
+    }
+
+    el.copyUrl.addEventListener('click', function () {
+      var url = window.location.origin.indexOf('8765') >= 0 ? window.location.origin : 'http://localhost:8765';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url)
+          .then(function () { toast('网址已复制：' + url); })
+          .catch(function () { fallbackCopy(url); });
+      } else {
+        fallbackCopy(url);
+      }
+    });
+
     window.addEventListener('beforeinstallprompt', function (e) {
       e.preventDefault();
       deferredPrompt = e;
+      promptSeen = true;
       update();
+      if (!el.installGuide.classList.contains('hidden')) updateGuideText();
     });
     window.addEventListener('appinstalled', function () {
       deferredPrompt = null;
@@ -720,7 +759,9 @@
       installApp: $('install-app'),
       bannerInstall: $('banner-install'),
       installGuide: $('install-guide'),
+      installGuideText: $('install-guide-text'),
       installConfirm: $('install-confirm'),
+      copyUrl: $('copy-url'),
       closeInstallGuide: $('close-install-guide'),
       categoryFilter: $('category-filter'),
       orderFilter: $('order-filter'),
