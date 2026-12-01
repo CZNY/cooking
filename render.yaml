@@ -1,0 +1,31 @@
+# 小灶点菜 · 后端 API 一键部署配置（Render Blueprint）
+#
+# 使用方式：
+#   1. 把本文件放到 GitHub 仓库根目录
+#   2. Render 控制台 → New → Blueprint Instance → 选择该仓库
+#   3. 按提示填写 ALLOWED_ORIGIN（只填域名，不要带 /仓库名）
+#
+# 部署成功后，打开 https://<你的服务名>.onrender.com/api/health
+# 看到 {"ok":true,...} 即表示后端已上线。
+
+services:
+  - type: web
+    name: xiaozao-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ALLOWED_ORIGIN
+        sync: false # 必填：https://你的用户名.github.io（或你绑定的自定义域名）
+
+    # 免费套餐没有持久磁盘：服务重启后订单会清空、菜品恢复默认 10 道。
+    # 要长期保存数据，请升级到 Starter 套餐（约 $7/月），
+    # 然后取消下面 4 行的注释并重新部署。
+    # disk:
+    #   name: xiaozao-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
