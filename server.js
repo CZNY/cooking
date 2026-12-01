@@ -7,6 +7,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8765);
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '*';
 const DATA_DIR = path.join(ROOT, 'data');
 const DB_PATH = path.join(DATA_DIR, 'xiaozao.db');
 
@@ -70,11 +71,26 @@ function notify(type) {
   });
 }
 
-function sendJson(res, status, data) {
-  res.writeHead(status, {
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  let allow = '*';
+  if (ALLOWED_ORIGIN !== '*') {
+    const list = ALLOWED_ORIGIN.split(',').map((s) => s.trim());
+    allow = origin && list.indexOf(origin) !== -1 ? origin : (list[0] || 'null');
+  }
+  return {
+    'Access-Control-Allow-Origin': allow,
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Vary': 'Origin'
+  };
+}
+
+function sendJson(res, status, data, req) {
+  res.writeHead(status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store'
-  });
+  }, req ? corsHeaders(req) : {}));
   res.end(JSON.stringify(data));
 }
 
@@ -280,6 +296,13 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer((req, res) => {
+  const cors = corsHeaders(req);
+  Object.keys(cors).forEach(function (key) { res.setHeader(key, cors[key]); });
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    return res.end();
+  }
+
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.indexOf('/api/') === 0) {
     Promise.resolve(handleApi(req, res, url.pathname)).catch((error) => {

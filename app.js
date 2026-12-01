@@ -101,9 +101,14 @@
     el.dbStatus.className = 'db-status ' + cls;
   }
 
+  function apiUrl(path) {
+    var base = String(window.XIAOZAO_API_BASE || '').replace(/\/$/, '');
+    return base ? base + '/' + path : path;
+  }
+
   function api(path, options) {
     var init = Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {});
-    return fetch(path, init)
+    return fetch(apiUrl(path), init)
       .then(function (res) {
         return res.json().catch(function () { throw new Error('服务返回格式异常'); }).then(function (data) {
           if (!res.ok || data.error) throw new Error(data.error || ('请求失败 ' + res.status));
@@ -221,7 +226,7 @@
 
   function setupRealtime() {
     if (staticMode || eventSource || !window.EventSource) return;
-    eventSource = new EventSource('api/events');
+    eventSource = new EventSource(apiUrl('api/events'));
     eventSource.onmessage = function () { refreshFromServer(); };
     eventSource.onopen = function () { setDbStatus('数据库已连接', 'online'); };
     eventSource.onerror = function () { setDbStatus('连接中断，正在重试…', 'connecting'); };

@@ -1,0 +1,12 @@
+{
+  "name": "xiaozao-order",
+  "version": "1.0.0",
+  "private": true,
+  "description": "小灶点菜：顾客点菜与商家接单工作台",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
