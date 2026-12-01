@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小灶点菜 · 顾客端与商家端</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">灶</span>
+        <div>
+          <div class="brand-name">小灶点菜</div>
+          <div class="brand-sub">现点现做，厨房即刻知晓</div>
+        </div>
+      </div>
+      <nav class="role-switch" aria-label="身份切换">
+        <button class="role-btn active" data-role="customer">顾客点菜</button>
+        <button class="role-btn" data-role="merchant">商家后台</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 顾客端 -->
+    <section id="customer-view" class="view">
+      <div class="hero">
+        <div>
+          <div class="eyebrow">WELCOME TO XIAOZAO</div>
+          <h1>今天想吃点什么？</h1>
+          <p class="hero-desc">看看今天的菜单，选好后下单，商家端会立刻收到并响铃提醒。</p>
+        </div>
+        <div class="hero-card">
+          <label class="field-label" for="table-input">桌号</label>
+          <input id="table-input" class="text-input compact" type="text" maxlength="12" placeholder="例如 A01" />
+          <label class="field-label" for="guest-input">称呼（选填）</label>
+          <input id="guest-input" class="text-input compact" type="text" maxlength="20" placeholder="例如 张先生" />
+          <div class="hero-card-hint"><span class="dot-live"></span> 数据已保存在本机，可跨标签页同步</div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2>今日菜单</h2>
+        <div id="category-filter" class="chips" aria-label="菜品分类"></div>
+      </div>
+
+      <div class="customer-layout">
+        <div id="dish-grid" class="dish-grid"></div>
+
+        <aside class="cart-panel">
+          <div class="cart-head">
+            <h3>我的餐盘 <span id="cart-count" class="pill">0</span></h3>
+            <button id="clear-cart" class="text-btn" type="button">清空</button>
+          </div>
+          <div id="cart-items" class="cart-items"></div>
+          <div class="cart-foot">
+            <div class="cart-total-row"><span>合计</span><strong id="cart-total">¥0.00</strong></div>
+            <button id="submit-order" class="primary-btn full" type="button">提交订单</button>
+            <button id="open-merchant" class="ghost-btn full" type="button">在新标签页打开商家端 →</button>
+          </div>
+        </aside>
+      </div>
+
+      <div class="section-head spaced">
+        <h2>我的订单</h2>
+        <span class="muted-small">按桌号筛选</span>
+      </div>
+      <div id="my-orders" class="order-list compact-list"></div>
+    </section>
+
+    <!-- 商家端 -->
+    <section id="merchant-view" class="view hidden">
+      <div class="merchant-head">
+        <div>
+          <div class="eyebrow">MERCHANT CONSOLE</div>
+          <h1>商家工作台</h1>
+          <p class="hero-desc">新订单到达时会响铃提醒，接单后状态自动同步给顾客端。</p>
+        </div>
+        <div class="merchant-actions">
+          <button id="sound-toggle" class="sound-btn off" type="button" aria-pressed="false">🔕 提示音已关闭</button>
+          <button id="sound-test" class="ghost-btn" type="button">试听提示音</button>
+          <button id="open-customer" class="ghost-btn" type="button">打开顾客端 ↗</button>
+        </div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card"><span class="stat-label">今日订单</span><strong id="stat-orders">0</strong></div>
+        <div class="stat-card alert"><span class="stat-label">待接单</span><strong id="stat-pending">0</strong></div>
+        <div class="stat-card"><span class="stat-label">今日营业额</span><strong id="stat-revenue">¥0.00</strong></div>
+        <div class="stat-card"><span class="stat-label">在售菜品</span><strong id="stat-dishes">0</strong></div>
+      </div>
+
+      <div class="section-head spaced">
+        <h2>订单管理</h2>
+        <div id="order-filter" class="chips" aria-label="订单状态筛选"></div>
+      </div>
+      <div id="merchant-orders" class="order-list" aria-live="polite"></div>
+
+      <div class="section-head spaced">
+        <h2>菜谱管理</h2>
+        <button id="open-dish-form" class="ghost-btn" type="button">＋ 添加菜品</button>
+      </div>
+
+      <div class="merchant-menu-layout">
+        <form id="dish-form" class="form-card">
+          <h3 id="dish-form-title">添加菜品</h3>
+          <div class="form-row two">
+            <div>
+              <label class="field-label" for="dish-name">菜名</label>
+              <input id="dish-name" class="text-input" type="text" maxlength="30" placeholder="例如 红烧肉" required />
+            </div>
+            <div>
+              <label class="field-label" for="dish-price">价格（元）</label>
+              <input id="dish-price" class="text-input" type="number" min="0.01" step="0.01" placeholder="28.00" required />
+            </div>
+          </div>
+          <div class="form-row two">
+            <div>
+              <label class="field-label" for="dish-category">分类</label>
+              <select id="dish-category" class="text-input">
+                <option value="热菜">热菜</option>
+                <option value="凉菜">凉菜</option>
+                <option value="主食">主食</option>
+                <option value="汤品">汤品</option>
+                <option value="饮品">饮品</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dish-emoji">图标（一个表情）</label>
+              <input id="dish-emoji" class="text-input" type="text" maxlength="4" value="🍲" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="field-label" for="dish-desc">描述</label>
+            <input id="dish-desc" class="text-input" type="text" maxlength="80" placeholder="一句话介绍这道菜" />
+          </div>
+          <div class="form-actions">
+            <button id="save-dish" class="primary-btn" type="submit">保存菜品</button>
+            <button id="cancel-edit" class="ghost-btn hidden" type="button">取消编辑</button>
+          </div>
+        </form>
+
+        <div id="manage-dishes" class="manage-list"></div>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      本地模式：菜单与订单保存在当前浏览器；同一浏览器的多个标签页会实时同步。换设备或跨网络共享需要开通云服务。
+    </footer>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="success-modal" class="modal-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="success-title">
+    <div class="modal">
+      <div class="modal-icon">✅</div>
+      <h3 id="success-title">下单成功</h3>
+      <p id="success-detail"></p>
+      <p class="modal-hint">商家端会立即收到新订单，开启提示音后还会响铃。</p>
+      <button id="close-modal" class="primary-btn full" type="button">好的</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
