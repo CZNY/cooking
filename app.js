@@ -3,8 +3,23 @@
 
   var KEYS = {
     sound: 'xz_sound_v1',
-    profile: 'xz_profile_v1'
+    profile: 'xz_profile_v1',
+    dishes: 'xz_dishes_v1',
+    orders: 'xz_orders_v1'
   };
+
+  var SEED_DISHES = [
+    { name: '红烧肉', price: 38, category: '热菜', desc: '肥而不腻，酱香浓郁', emoji: '🍖' },
+    { name: '宫保鸡丁', price: 32, category: '热菜', desc: '酸甜微辣，花生酥脆', emoji: '🍗' },
+    { name: '麻婆豆腐', price: 22, category: '热菜', desc: '麻辣鲜香，下饭首选', emoji: '🌶️' },
+    { name: '清炒时蔬', price: 18, category: '热菜', desc: '当季蔬菜，清爽解腻', emoji: '🥬' },
+    { name: '凉拌黄瓜', price: 12, category: '凉菜', desc: '清脆爽口，开胃小菜', emoji: '🥒' },
+    { name: '口水鸡', price: 28, category: '凉菜', desc: '皮滑肉嫩，红油飘香', emoji: '🍗' },
+    { name: '米饭', price: 3, category: '主食', desc: '东北大米，粒粒分明', emoji: '🍚' },
+    { name: '手工水饺', price: 20, category: '主食', desc: '现包现煮，鲜香多汁', emoji: '🥟' },
+    { name: '番茄蛋汤', price: 12, category: '汤品', desc: '酸甜开胃，家常味道', emoji: '🍅' },
+    { name: '酸梅汤', price: 8, category: '饮品', desc: '冰镇解辣，生津止渴', emoji: '🥤' }
+  ];
 
   var ORDER_FILTERS = [
     { key: 'pending', label: '待接单' },
@@ -36,6 +51,9 @@
   var busy = false;
   var deferredPrompt = null;
   var promptSeen = false;
+  var staticMode = false;
+  var bc = null;
+  var clientId = Math.random().toString(36).slice(2, 10);
 
   var el = {};
 
@@ -98,6 +116,84 @@
       });
   }
 
+  function loadStaticData() {
+    var raw = localStorage.getItem(KEYS.dishes);
+    if (raw === null) {
+      var now = Date.now();
+      state.dishes = SEED_DISHES.map(function (d, i) {
+        return {
+          id: 'd_seed_' + i, name: d.name, price: d.price, category: d.category,
+          desc: d.desc, emoji: d.emoji, available: true, createdAt: now + i
+        };
+      });
+      localStorage.setItem(KEYS.dishes, JSON.stringify(state.dishes));
+    } else {
+      try { state.dishes = JSON.parse(raw) || []; } catch (e) { state.dishes = []; }
+    }
+    try { state.orders = JSON.parse(localStorage.getItem(KEYS.orders) || '[]') || []; }
+    catch (e) { state.orders = []; }
+    knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
+  }
+
+  function persistStatic() {
+    try {
+      localStorage.setItem(KEYS.dishes, JSON.stringify(state.dishes));
+      localStorage.setItem(KEYS.orders, JSON.stringify(state.orders));
+    } catch (e) {}
+  }
+
+  function broadcastStatic() {
+    if (bc) bc.postMessage({ source: clientId, dishes: state.dishes, orders: state.orders });
+  }
+
+  function syncStaticFromStorage() {
+    if (!staticMode) return;
+    try { state.dishes = JSON.parse(localStorage.getItem(KEYS.dishes) || '[]') || []; }
+    catch (e) { state.dishes = []; }
+    try { state.orders = JSON.parse(localStorage.getItem(KEYS.orders) || '[]') || []; }
+    catch (e) { state.orders = []; }
+    var fresh = state.orders.filter(function (o) { return !knownOrderIds.has(o.id); });
+    knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
+    markFresh(fresh);
+    renderAll();
+    handleNewOrders(fresh);
+  }
+
+  function setupStaticSync() {
+    try {
+      bc = new BroadcastChannel('xiaozao-static');
+      bc.onmessage = function (event) {
+        var data = event.data;
+        if (!data || data.source === clientId || !staticMode) return;
+        state.dishes = data.dishes || [];
+        state.orders = data.orders || [];
+        var fresh = state.orders.filter(function (o) { return !knownOrderIds.has(o.id); });
+        knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
+        markFresh(fresh);
+        renderAll();
+        handleNewOrders(fresh);
+      };
+    } catch (e) { bc = null; }
+    window.addEventListener('storage', function (event) {
+      if (event.key && (event.key === KEYS.dishes || event.key === KEYS.orders)) syncStaticFromStorage();
+    });
+  }
+
+  function makeStaticOrder(payload) {
+    var now = Date.now();
+    return {
+      id: 'o_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+      code: payload.code,
+      table: payload.table,
+      customer: payload.customer,
+      items: payload.items,
+      total: payload.total,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+
   function withBusy(task) {
     if (busy) { toast('正在处理，请稍候'); return Promise.resolve(); }
     busy = true;
@@ -124,8 +220,8 @@
   }
 
   function setupRealtime() {
-    if (eventSource || !window.EventSource) return;
-    eventSource = new EventSource('/api/events');
+    if (staticMode || eventSource || !window.EventSource) return;
+    eventSource = new EventSource('api/events');
     eventSource.onmessage = function () { refreshFromServer(); };
     eventSource.onopen = function () { setDbStatus('数据库已连接', 'online'); };
     eventSource.onerror = function () { setDbStatus('连接中断，正在重试…', 'connecting'); };
@@ -133,25 +229,32 @@
 
   function loadFromServer() {
     setDbStatus('正在连接数据库…', 'connecting');
-    return api('/api/bootstrap').then(function (data) {
-      state.dishes = data.dishes || [];
-      state.orders = data.orders || [];
+    return api('api/bootstrap').then(function (data) {
+      if (!data || !Array.isArray(data.dishes) || !Array.isArray(data.orders)) {
+        throw new Error('服务返回格式异常');
+      }
+      state.dishes = data.dishes;
+      state.orders = data.orders;
       knownOrderIds = new Set(state.orders.map(function (o) { return o.id; }));
       setDbStatus('数据库已连接', 'online');
       renderAll();
       setupRealtime();
-    }).catch(function (err) {
-      setDbStatus('数据库未连接', 'offline');
-      toast(err.message);
-      el.dishGrid.innerHTML = '<div class="empty-state">' + esc(err.message) + '</div>';
-      el.manageDishes.innerHTML = '<div class="empty-state">数据库未连接，无法加载菜谱</div>';
-      el.myOrders.innerHTML = '<div class="empty-state">数据库未连接，无法加载订单</div>';
-      el.merchantOrders.innerHTML = '<div class="empty-state">数据库未连接，无法加载订单</div>';
+    }).catch(function () {
+      staticMode = true;
+      loadStaticData();
+      setDbStatus('静态演示模式 · 数据仅存本机', 'local');
+      renderAll();
+      setupStaticSync();
+      toast('未检测到数据库服务，已切换为静态演示模式');
     });
   }
 
   function refreshFromServer() {
-    return api('/api/bootstrap').then(function (data) {
+    if (staticMode) {
+      syncStaticFromStorage();
+      return Promise.resolve();
+    }
+    return api('api/bootstrap').then(function (data) {
       var fresh = data.orders.filter(function (o) { return !knownOrderIds.has(o.id); });
       knownOrderIds = new Set(data.orders.map(function (o) { return o.id; }));
       state.dishes = data.dishes || [];
@@ -436,6 +539,12 @@
     el.dishName.focus();
   }
 
+  function showOrderSuccess(order, itemCount) {
+    el.successDetail.textContent = '订单号 ' + order.code + ' · ' + order.table + ' 桌 · 共 ' +
+      itemCount + ' 种菜品 · 合计 ' + money(order.total);
+    el.successModal.classList.remove('hidden');
+  }
+
   function submitOrder() {
     var items = Object.keys(state.cart).filter(function (id) { return state.cart[id] > 0; }).map(function (id) {
       var dish = state.dishes.find(function (d) { return d.id === id; });
@@ -457,15 +566,25 @@
     };
 
     withBusy(function () {
-      return api('/api/orders', { method: 'POST', body: JSON.stringify(payload) }).then(function (data) {
+      if (staticMode) {
+        var localOrder = makeStaticOrder(payload);
+        knownOrderIds.add(localOrder.id);
+        state.orders.unshift(localOrder);
+        state.cart = {};
+        persistStatic();
+        broadcastStatic();
+        renderAll();
+        showOrderSuccess(localOrder, items.length);
+        toast('订单已保存到本机（静态演示模式）');
+        return;
+      }
+      return api('api/orders', { method: 'POST', body: JSON.stringify(payload) }).then(function (data) {
         var order = data.order;
         knownOrderIds.add(order.id);
         state.orders.unshift(order);
         state.cart = {};
         renderAll();
-        el.successDetail.textContent = '订单号 ' + order.code + ' · ' + order.table + ' 桌 · 共 ' +
-          items.length + ' 种菜品 · 合计 ' + money(order.total);
-        el.successModal.classList.remove('hidden');
+        showOrderSuccess(order, items.length);
         toast('订单已写入数据库，商家端即将收到');
         return refreshFromServer();
       });
@@ -474,7 +593,18 @@
 
   function updateOrderStatus(id, status) {
     withBusy(function () {
-      return api('/api/orders/' + encodeURIComponent(id), {
+      if (staticMode) {
+        var localOrder = state.orders.find(function (o) { return o.id === id; });
+        if (!localOrder) return;
+        localOrder.status = status;
+        localOrder.updatedAt = Date.now();
+        persistStatic();
+        broadcastStatic();
+        renderAll();
+        toast(localOrder.code + ' 已更新为「' + STATUS_TEXT[status] + '」');
+        return;
+      }
+      return api('api/orders/' + encodeURIComponent(id), {
         method: 'PATCH',
         body: JSON.stringify({ status: status })
       }).then(function (data) {
@@ -543,7 +673,7 @@
     }
 
     el.copyUrl.addEventListener('click', function () {
-      var url = window.location.origin.indexOf('8765') >= 0 ? window.location.origin : 'http://localhost:8765';
+      var url = window.location.origin + window.location.pathname;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url)
           .then(function () { toast('网址已复制：' + url); })
@@ -572,7 +702,7 @@
     update();
 
     if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-      navigator.serviceWorker.register('/sw.js').catch(function () {});
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
     }
   }
 
@@ -669,14 +799,33 @@
       };
 
       withBusy(function () {
+        if (staticMode) {
+          var localEditing = editingDishId;
+          if (localEditing) {
+            var localDish = state.dishes.find(function (d) { return d.id === localEditing; });
+            if (localDish) Object.assign(localDish, payload);
+          } else {
+            state.dishes.unshift(Object.assign({
+              id: 'd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+              available: true,
+              createdAt: Date.now()
+            }, payload));
+          }
+          resetDishForm();
+          persistStatic();
+          broadcastStatic();
+          renderAll();
+          toast(localEditing ? '菜品已更新' : '新菜品已上架');
+          return;
+        }
         var editing = editingDishId;
         var existing = editing ? state.dishes.find(function (d) { return d.id === editing; }) : null;
         var request = editing
-          ? api('/api/dishes/' + encodeURIComponent(editing), {
+          ? api('api/dishes/' + encodeURIComponent(editing), {
               method: 'PUT',
               body: JSON.stringify(Object.assign({ available: existing ? existing.available : true }, payload))
             })
-          : api('/api/dishes', { method: 'POST', body: JSON.stringify(payload) });
+          : api('api/dishes', { method: 'POST', body: JSON.stringify(payload) });
 
         return request.then(function () {
           resetDishForm();
@@ -697,7 +846,15 @@
         startEditDish(id);
       } else if (btn.dataset.dish === 'toggle') {
         withBusy(function () {
-          return api('/api/dishes/' + encodeURIComponent(id), {
+          if (staticMode) {
+            dish.available = !dish.available;
+            persistStatic();
+            broadcastStatic();
+            renderAll();
+            toast(dish.name + (dish.available ? ' 已上架' : ' 已下架'));
+            return;
+          }
+          return api('api/dishes/' + encodeURIComponent(id), {
             method: 'PATCH',
             body: JSON.stringify({ available: !dish.available })
           }).then(function () {
@@ -708,7 +865,17 @@
       } else if (btn.dataset.dish === 'delete') {
         if (!window.confirm('确定删除「' + dish.name + '」吗？此操作不可恢复。')) return;
         withBusy(function () {
-          return api('/api/dishes/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+          if (staticMode) {
+            state.dishes = state.dishes.filter(function (d) { return d.id !== id; });
+            delete state.cart[id];
+            if (editingDishId === id) resetDishForm();
+            persistStatic();
+            broadcastStatic();
+            renderAll();
+            toast('菜品已删除');
+            return;
+          }
+          return api('api/dishes/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
             delete state.cart[id];
             if (editingDishId === id) resetDishForm();
             toast('菜品已删除');

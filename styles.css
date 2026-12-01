@@ -61,6 +61,7 @@ button { cursor: pointer; }
 .db-status.connecting { background: #f1e9df; color: var(--muted); }
 .db-status.online { background: var(--green-soft); color: var(--green); }
 .db-status.offline { background: var(--red-soft); color: #c9421f; }
+.db-status.local { background: #fff4d6; color: #a66b00; }
 
 .install-btn {
   border: 1px solid var(--accent);
